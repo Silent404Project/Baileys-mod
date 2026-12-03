@@ -1,0 +1,100 @@
+name: Extract Baileys ZIP
+
+on:
+  push:
+    paths:
+      - 'Baileys-mod-GitHub-Repository.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extract-baileys-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    name: Extract Baileys into repository root
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: true
+
+      - name: Safely extract Baileys ZIP
+        shell: bash
+        run: |
+          python3 <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import shutil
+          import sys
+
+          archive = Path("Baileys-mod-GitHub-Repository.zip")
+          repo_root = Path.cwd().resolve()
+
+          if not archive.is_file():
+              sys.exit("ERROR: Baileys-mod-GitHub-Repository.zip tidak ditemukan di root repository.")
+
+          extracted = 0
+          required_files = {
+              "package.json",
+              "lib/index.js",
+              "WAProto/index.js",
+          }
+          found_files = set()
+
+          with ZipFile(archive, "r") as zf:
+              for info in zf.infolist():
+                  if info.is_dir():
+                      continue
+
+                  entry = PurePosixPath(info.filename)
+
+                  # Arsip ini memiliki satu folder pembungkus: Baileys-mod/.
+                  if not entry.parts or entry.parts[0] != "Baileys-mod":
+                      continue
+
+                  relative = PurePosixPath(*entry.parts[1:])
+                  if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+                      raise SystemExit(f"ERROR: Path tidak aman di dalam ZIP: {info.filename}")
+
+                  destination = (repo_root / Path(*relative.parts)).resolve()
+                  if destination != repo_root and repo_root not in destination.parents:
+                      raise SystemExit(f"ERROR: Path keluar dari repository: {info.filename}")
+
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  with zf.open(info, "r") as source, destination.open("wb") as target:
+                      shutil.copyfileobj(source, target)
+
+                  found_files.add(relative.as_posix())
+                  extracted += 1
+
+          missing = sorted(required_files - found_files)
+          if missing:
+              sys.exit("ERROR: Struktur ZIP tidak sesuai. File wajib tidak ditemukan: " + ", ".join(missing))
+
+          # Hapus ZIP hanya setelah seluruh ekstraksi dan validasi berhasil.
+          archive.unlink()
+          print(f"Berhasil mengekstrak {extracted} file Baileys ke root repository.")
+          print("Arsip ZIP dihapus setelah ekstraksi berhasil.")
+          PY
+
+      - name: Commit extracted files
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "Tidak ada perubahan untuk di-commit."
+          else
+            git commit -m "chore: extract Baileys package"
+            git push
+          fi
