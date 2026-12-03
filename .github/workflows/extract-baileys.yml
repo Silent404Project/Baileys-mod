@@ -3,7 +3,7 @@ name: Extract Baileys ZIP
 on:
   push:
     paths:
-      - 'Baileys-mod-GitHub-Repository.zip'
+      - 'Baileys-mod.zip'
   workflow_dispatch:
 
 permissions:
